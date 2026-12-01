@@ -1,3 +1,6 @@
+from uuid import UUID
+from fastapi import HTTPException
+from app.sources.registry import get_source
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 from fastapi import Depends
@@ -21,35 +24,12 @@ def github_search(
 
 @router.post("/project/{project_id}")
 def collect_repositories(
-    project_id: str,
+    project_id: UUID,
     payload: dict,
     db: Session = Depends(get_db)
 ):
+    topic = (payload or {}).get("topic")
+    if not topic:
+        raise HTTPException(status_code=400, detail="'topic' is required")
+    return get_source("github")(db, project_id, topic)
 
-    results = search_github(
-        payload["topic"]
-    )
-
-    inserted = 0
-
-    for repo in results["items"]:
-
-        row = GithubRepo(
-            project_id=project_id,
-            repo_name=repo["name"],
-            owner=repo["owner"]["login"],
-            description=repo.get("description"),
-            stars=repo["stargazers_count"],
-            language=repo.get("language"),
-            html_url=repo["html_url"]
-        )
-
-        db.add(row)
-
-        inserted += 1
-
-    db.commit()
-
-    return {
-        "inserted": inserted
-    }

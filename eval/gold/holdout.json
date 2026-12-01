@@ -1,0 +1,70 @@
+{
+  "_about": "Held-out topics for retrieval. Gold lists were written before AROS was run on these topics, and they were not used to design or tune any ranking rule (the five topics in topics.json were). Use them to check that retrieval changes generalise: eval/retrieval_holdout.py.",
+  "topics": [
+    {
+      "id": "nerf",
+      "topic": "neural radiance fields",
+      "seminal_works": [
+        "NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis",
+        "Mip-NeRF: A Multiscale Representation for Anti-Aliasing Neural Radiance Fields",
+        "Instant Neural Graphics Primitives with a Multiresolution Hash Encoding",
+        "Plenoxels: Radiance Fields without Neural Networks",
+        "3D Gaussian Splatting for Real-Time Radiance Field Rendering",
+        "Fourier Features Let Networks Learn High Frequency Functions in Low Dimensional Domains"
+      ],
+      "relevance_terms": ["radiance field", "nerf", "view synthesis", "volume rendering", "novel view", "3d reconstruction", "neural rendering", "gaussian splatting", "scene representation", "implicit representation"]
+    },
+    {
+      "id": "contrastive-ssl",
+      "topic": "contrastive self-supervised learning",
+      "seminal_works": [
+        "A Simple Framework for Contrastive Learning of Visual Representations",
+        "Momentum Contrast for Unsupervised Visual Representation Learning",
+        "Representation Learning with Contrastive Predictive Coding",
+        "Bootstrap Your Own Latent: A New Approach to Self-Supervised Learning",
+        "Unsupervised Feature Learning via Non-Parametric Instance Discrimination",
+        "Emerging Properties in Self-Supervised Vision Transformers"
+      ],
+      "relevance_terms": ["contrastive", "self-supervised", "representation learning", "augmentation", "negative samples", "instance discrimination", "pretext task", "unsupervised", "embedding", "infonce"]
+    },
+    {
+      "id": "speculative-decoding",
+      "topic": "speculative decoding",
+      "seminal_works": [
+        "Fast Inference from Transformers via Speculative Decoding",
+        "Accelerating Large Language Model Decoding with Speculative Sampling",
+        "Blockwise Parallel Decoding for Deep Autoregressive Models",
+        "Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads",
+        "EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty",
+        "SpecInfer: Accelerating Large Language Model Serving with Tree-based Speculative Inference and Verification"
+      ],
+      "relevance_terms": ["speculative", "draft model", "decoding", "inference acceleration", "language model", "autoregressive", "latency", "verification", "sampling", "token"]
+    },
+    {
+      "id": "knowledge-distillation",
+      "topic": "knowledge distillation",
+      "seminal_works": [
+        "Distilling the Knowledge in a Neural Network",
+        "FitNets: Hints for Thin Deep Nets",
+        "DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter",
+        "Paying More Attention to Attention: Improving the Performance of Convolutional Neural Networks via Attention Transfer",
+        "Born-Again Neural Networks",
+        "Contrastive Representation Distillation"
+      ],
+      "relevance_terms": ["distillation", "teacher", "student", "model compression", "soft targets", "knowledge transfer", "compression", "logits", "dark knowledge", "lightweight"]
+    },
+    {
+      "id": "vision-transformers",
+      "topic": "vision transformers",
+      "seminal_works": [
+        "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+        "Training data-efficient image transformers & distillation through attention",
+        "Swin Transformer: Hierarchical Vision Transformer using Shifted Windows",
+        "Attention Is All You Need",
+        "End-to-End Object Detection with Transformers",
+        "Masked Autoencoders Are Scalable Vision Learners"
+      ],
+      "relevance_terms": ["transformer", "vision", "image", "self-attention", "patch", "image classification", "visual recognition", "attention", "vit", "object detection"]
+    }
+  ]
+}

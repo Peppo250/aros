@@ -1,4 +1,4 @@
-name: Python Integration Tests
+name: Python Tests
 
 on:
   push:
@@ -15,21 +15,48 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Set up Python 3.12
       uses: actions/setup-python@v5
       with:
         python-version: "3.12"
-        
+        cache: pip
+
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        
-    - name: Run unit and integration benchmarks
+        pip install -r requirements.txt -r src/mcp/requirements.txt pytest
+
+    - name: Compile check
+      run: python -m compileall -q src/backend/app
+
+    - name: Unit tests (pipeline scheduler, quality gates, LLM provider layer, regressions)
       env:
-        DATABASE_URL: sqlite:///:memory:
-        PYTHONPATH: src/backend
-        SKIP_DNS_CHECK: "1"
+        DATABASE_URL: "sqlite://"
+      run: python -m pytest tests/unit -q
+
+  docker-image:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build backend image
+      run: docker build -t aros-backend:ci src/backend
+    - name: Image must not contain secrets or local envs
       run: |
-        python tests/test_patent_agent_benchmark.py
+        ! docker run --rm --entrypoint sh aros-backend:ci -c 'ls -a /app' | grep -E '^\.env$|^\.venv$'
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: src/frontend/package-lock.json
+    - run: npm ci
+    - run: npm run lint
+    - run: npm run build

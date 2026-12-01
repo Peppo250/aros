@@ -1,0 +1,20 @@
+{
+  "_about": "Production acceptance criteria. Each metric is compared to its target with the given direction; the evaluation report marks PASS/FAIL. Targets were set before the evaluation runs, not tuned to results.",
+  "criteria": {
+    "reliability.run_success_rate":            {"op": ">=", "target": 1.0,  "why": "every run must finish (completed), never hang or crash"},
+    "retrieval.precision":                     {"op": ">=", "target": 0.70, "why": "most retrieved evidence must be on-topic"},
+    "retrieval.recall":                        {"op": ">=", "target": 0.40, "why": "finds a meaningful share of canonical works with keyless sources"},
+    "retrieval.f2":                            {"op": ">=", "target": 0.45, "why": "recall-weighted retrieval quality for discovery"},
+    "faithfulness.citation_precision":         {"op": ">=", "target": 0.90, "why": "named sources must exist in collected evidence (hallucination <= 10%)"},
+    "faithfulness.semantic_support_ratio":     {"op": ">=", "target": 0.70, "why": "claims about the field (descriptive sections) are supported by meaning: embedding similarity to an evidence sentence, a verified quote, or the findings the sentence cites (singly or together) >= the threshold calibrated in eval/semantic_calibration.json. Statements about AROS's own evidence base are checked exactly instead (meta_number_accuracy) and AROS's own assessments are not scored; see src/backend/app/pipeline/claims.py, shared with the in-pipeline check."},
+    "faithfulness.meta_number_accuracy":       {"op": ">=", "target": 0.90, "why": "every number stated about the evidence base (counts, stars, citations, coverage) must be one AROS supplied"},
+    "synthesis.cross_stage_copy_rate":         {"op": "<=", "target": 0.10, "why": "stages must synthesize, not paste earlier output"},
+    "synthesis.concept_coverage":              {"op": ">=", "target": 0.60, "why": "report covers the topic's key concepts"},
+    "quality.stage_pass_rate":                 {"op": ">=", "target": 0.80, "why": "LLM stages meet the section standard without degradation"},
+    "performance.p95_run_minutes":             {"op": "<=", "target": 30,   "why": "local 8B model on a 6 GB laptop GPU"},
+    "deep_read.coverage":                      {"op": ">=", "target": 0.60, "why": "most key sources are read in full, not just their abstracts (set before the deep-reading runs)"},
+    "deep_read.quote_verification":            {"op": ">=", "target": 0.90, "why": "findings about what works / fails must be backed by quotes found in the papers"},
+    "directions.traceability":                 {"op": ">=", "target": 0.90, "why": "every suggested direction traces to a verified limitation or open question"},
+    "performance.collection_overlap_efficiency": {"op": ">=", "target": 0.90, "why": "collectors must run concurrently: the collection phase should take no longer than its slowest collector. (Replaced 'parallel speedup >= 2', which is capped by the slowest collector's share and cannot measure parallelism; found in the harness smoke test, before the evaluation runs.)"}
+  }
+}

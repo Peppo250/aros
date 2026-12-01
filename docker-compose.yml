@@ -1,29 +1,106 @@
+# AROS services.
+#   docker compose up -d                       data services only (run the API locally)
+#   docker compose --profile app up -d --build data services + the AROS API container
+#   docker compose --profile n8n up -d         also start n8n + redis (AROS_ORCHESTRATOR=n8n)
+# Credentials default to local-dev values; override them in a .env next to this file for any
+# shared or production deployment.
+
 services:
 
   postgres:
-    image: postgres:16
+    image: ${AROS_POSTGRES_IMAGE:-postgres:16}
     container_name: aros-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: aros
-      POSTGRES_USER: aros
-      POSTGRES_PASSWORD: aros123
+      POSTGRES_USER: ${AROS_POSTGRES_USER:-aros}
+      POSTGRES_PASSWORD: ${AROS_POSTGRES_PASSWORD:-aros123}
     ports:
-      - "5432:5432"
+      - "${AROS_POSTGRES_PORT:-5432}:5432"
     volumes:
       - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AROS_POSTGRES_USER:-aros} -d aros"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   qdrant:
-    image: qdrant/qdrant
+    image: ${AROS_QDRANT_IMAGE:-qdrant/qdrant}
     container_name: aros-qdrant
     restart: unless-stopped
     ports:
-      - "6333:6333"
+      - "${AROS_QDRANT_PORT:-6333}:6333"
     volumes:
       - ./data/qdrant:/qdrant/storage
 
+  neo4j:
+    image: neo4j:5
+    container_name: aros-neo4j
+    restart: unless-stopped
+    ports:
+      - "${AROS_NEO4J_HTTP_PORT:-7474}:7474"
+      - "${AROS_NEO4J_BOLT_PORT:-7687}:7687"
+    environment:
+      - NEO4J_AUTH=neo4j/${AROS_NEO4J_PASSWORD:-password}
+    volumes:
+      - ./data/neo4j/data:/data
+      - ./data/neo4j/logs:/logs
+
+  backend:
+    profiles: ["app"]
+    build: ./src/backend
+    container_name: aros-backend
+    restart: unless-stopped
+    env_file:
+      - path: ./src/backend/.env
+        required: false
+    # These win over env_file, so they default to the containers above. To use hosted
+    # services instead, set them in the repo-root .env (e.g. DATABASE_URL=...?sslmode=require,
+    # NEO4J_URI=neo4j+s://..., QDRANT_URL=...) and start with `--no-deps backend`.
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${AROS_POSTGRES_USER:-aros}:${AROS_POSTGRES_PASSWORD:-aros123}@postgres:5432/aros}
+      QDRANT_URL: ${QDRANT_URL:-}
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      QDRANT_HOST: ${QDRANT_HOST:-qdrant}
+      QDRANT_PORT: ${QDRANT_PORT:-6333}
+      NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_USERNAME: ${NEO4J_USERNAME:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-${AROS_NEO4J_PASSWORD:-password}}
+      # Model servers on the host (Ollama, LM Studio, ...) are reachable here:
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${AROS_API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      neo4j:
+        condition: service_started
+
+  mcp:
+    # MCP server for Claude / ChatGPT / any MCP client: http://localhost:8765/mcp
+    profiles: ["app"]
+    build: ./src/mcp
+    container_name: aros-mcp
+    restart: unless-stopped
+    environment:
+      AROS_API_URL: http://backend:8000
+      AROS_API_KEY: ${AROS_API_KEY:-}
+      AROS_PUBLIC_URL: ${AROS_PUBLIC_URL:-}
+      AROS_MCP_TOKEN: ${AROS_MCP_TOKEN:-}
+      AROS_MCP_ALLOWED_HOSTS: ${AROS_MCP_ALLOWED_HOSTS:-}
+    ports:
+      - "${AROS_MCP_PORT:-8765}:8765"
+    depends_on:
+      - backend
+
   redis:
     image: redis:7
+    profiles: ["n8n"]
     container_name: aros-redis
     restart: unless-stopped
     ports:
@@ -31,6 +108,7 @@ services:
 
   n8n:
     image: n8nio/n8n:latest
+    profiles: ["n8n"]  # optional: AROS runs the pipeline in-process by default
     container_name: aros-n8n
     restart: unless-stopped
     ports:
@@ -40,17 +118,3 @@ services:
       - DB_TYPE=sqlite
     volumes:
       - ./data/n8n:/home/node/.n8n
-
-  neo4j:
-    image: neo4j:5
-    container_name: aros-neo4j
-    restart: unless-stopped
-    ports:
-      - "7474:7474"
-      - "7687:7687"
-    environment:
-      - NEO4J_AUTH=neo4j/password
-    volumes:
-      - ./data/neo4j/data:/data
-      - ./data/neo4j/logs:/logs
-

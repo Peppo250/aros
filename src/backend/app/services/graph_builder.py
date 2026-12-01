@@ -239,130 +239,97 @@ class Neo4jClient:
 
 
 
-def build_graph(
-    db: Session,
-    project_id: str
-):
-    import time
+LABELS = ("Paper", "Repository", "Patent", "Dataset", "Trend")
+MIN_OVERLAP = 3
+
+
+class GraphUnavailable(RuntimeError):
+    pass
+
+
+def _graph_nodes(db: Session, project_id: str) -> list[dict]:
+    rows = []
+
+    def add(label, obj, name, desc, topic):
+        rows.append({"label": label, "id": str(obj.id), "title": name or "",
+                     "text": f"{name or ''} {(desc or '')[:400]}", "topic": topic})
+
+    for p in db.query(Paper).filter(Paper.project_id == project_id):
+        add("Paper", p, p.title, p.abstract, None)
+    for r in db.query(GithubRepo).filter(GithubRepo.project_id == project_id):
+        add("Repository", r, r.repo_name, r.description, None)
+    for pat in db.query(Patent).filter(Patent.project_id == project_id, Patent.is_verified == True):  # noqa: E712
+        add("Patent", pat, pat.title, pat.abstract, pat.topic)
+    for d in db.query(Dataset).filter(Dataset.project_id == project_id):
+        add("Dataset", d, d.name, d.description, d.topic)
+    for t in db.query(TrendSignal).filter(TrendSignal.project_id == project_id):
+        add("Trend", t, t.title, t.description, t.topic)
+    return rows
+
+
+def compute_relationships(nodes: list[dict], topic_words: set[str], min_overlap: int = MIN_OVERLAP) -> list[dict]:
+    """Pairs sharing >= min_overlap distinctive keywords (topic words excluded,
+    since every node shares those and they would link everything to everything)."""
+    kws = [get_keywords(n["text"]) - topic_words for n in nodes]
+    rels = []
+    for i in range(len(nodes)):
+        for j in range(i + 1, len(nodes)):
+            overlap = kws[i] & kws[j]
+            if len(overlap) >= min_overlap:
+                rels.append({"a_label": nodes[i]["label"], "a": nodes[i]["id"],
+                             "b_label": nodes[j]["label"], "b": nodes[j]["id"],
+                             "count": len(overlap), "keywords": sorted(overlap)[:15]})
+    return rels
+
+
+def build_graph(db: Session, project_id: str, topic: str | None = None):
     start_time = time.time()
-
-    # Retrieve all AROS entities from PostgreSQL for the project
-    papers = db.query(Paper).filter(Paper.project_id == project_id).all()
-    repos = db.query(GithubRepo).filter(GithubRepo.project_id == project_id).all()
-    patents = db.query(Patent).filter(Patent.project_id == project_id, Patent.is_verified == True).all()
-    datasets = db.query(Dataset).filter(Dataset.project_id == project_id).all()
-    trends = db.query(TrendSignal).filter(TrendSignal.project_id == project_id).all()
-
-    # Collect nodes details in memory
-    # Format: (label, id, name_or_title, topic)
-    nodes_list = []
-    
-    for p in papers:
-        nodes_list.append(("Paper", str(p.id), p.title or "", getattr(p, "topic", None)))
-    for r in repos:
-        nodes_list.append(("Repository", str(r.id), r.repo_name or "", getattr(r, "topic", None)))
-    for pat in patents:
-        nodes_list.append(("Patent", str(pat.id), pat.title or "", getattr(pat, "topic", None)))
-    for d in datasets:
-        nodes_list.append(("Dataset", str(d.id), d.name or "", getattr(d, "topic", None)))
-    for t in trends:
-        nodes_list.append(("Trend", str(t.id), t.title or "", getattr(t, "topic", None)))
-
-    # Connect to Neo4j
-    uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    user = os.getenv("NEO4J_USERNAME", "neo4j")
-    password = os.getenv("NEO4J_PASSWORD", "password")
-
-    nodes_processed = 0
-    relationships_processed = 0
-
-    try:
-        driver = GraphDatabase.driver(uri, auth=(user, password))
-        with driver.session() as session:
-            session.run("RETURN 1")
-        print("Neo4j connected")
-
-        with driver.session() as session:
-            # Step 1: Merge nodes
-            for label, node_id, name, topic in nodes_list:
-                query = f"""
-                MERGE (n:{label} {{id: $id}})
-                SET n.title = $title,
-                    n.name = $title,
-                    n.project_id = $project_id,
-                    n.topic = $topic
-                """
-                session.run(
-                    query,
-                    id=node_id,
-                    title=name,
-                    project_id=project_id,
-                    topic=topic
-                )
-                nodes_processed += 1
-            print("Nodes merged")
-
-            # Step 2: Compute and Merge RELATIONSHIPS (case-insensitive keyword overlap)
-            # Nested loop comparing unique pairs (lexicographically sorted IDs to prevent duplicate rels)
-            for i in range(len(nodes_list)):
-                for j in range(i + 1, len(nodes_list)):
-                    label_a, id_a, name_a, _ = nodes_list[i]
-                    label_b, id_b, name_b, _ = nodes_list[j]
-
-                    keywords_a = get_keywords(name_a)
-                    keywords_b = get_keywords(name_b)
-
-                    overlap = keywords_a & keywords_b
-
-                    # Only create relationship if overlap is at least MIN_OVERLAP = 3
-                    if len(overlap) >= 3:
-                        # Create directed RELATED_TO relationship in Neo4j
-                        rel_query = f"""
-                        MATCH (a:{label_a} {{id: $id_a}}), (b:{label_b} {{id: $id_b}})
-                        MERGE (a)-[r:RELATED_TO]->(b)
-                        SET r.overlap_count = $overlap_count,
-                            r.overlap_keywords = $overlap_keywords
-                        """
-                        session.run(
-                            rel_query,
-                            id_a=id_a,
-                            id_b=id_b,
-                            overlap_count=len(overlap),
-                            overlap_keywords=sorted(list(overlap))
-                        )
-                        relationships_processed += 1
-
-                        # Debug log output for created relationships
-                        print("RELATED:")
-                        print(f"{label_a} -> {label_b}")
-                        print("Overlap:")
-                        print(sorted(list(overlap)))
-            print("Relationships merged")
-
-        driver.close()
-    except Exception as e:
-        print(f"Neo4j Graph Database execution failed: {e}")
-        return {
-            "papers": len(papers),
-            "repositories": len(repos),
-            "patents": len(patents),
-            "datasets": len(datasets),
-            "trends": len(trends),
-            "nodes_processed": 0,
-            "relationships_processed": 0,
-            "error": f"Neo4j service unavailable: {e}"
-        }
-
-    duration = time.time() - start_time
-    print("Graph build completed")
-    print(f"Graph build duration: {duration:.4f} seconds")
-
-    return {
-        "papers": len(papers),
-        "repositories": len(repos),
-        "patents": len(patents),
-        "datasets": len(datasets),
-        "trends": len(trends),
-        "nodes_processed": nodes_processed,
-        "relationships_processed": relationships_processed
+    nodes = _graph_nodes(db, project_id)
+    counts = {label: sum(1 for n in nodes if n["label"] == label) for label in LABELS}
+    result = {
+        "papers": counts["Paper"], "repositories": counts["Repository"], "patents": counts["Patent"],
+        "datasets": counts["Dataset"], "trends": counts["Trend"],
+        "nodes_processed": 0, "relationships_processed": 0,
     }
+    if topic is None:
+        from app.models.project import Project
+        proj = db.query(Project).filter(Project.id == project_id).first()
+        topic = proj.topic if proj else ""
+    rels = compute_relationships(nodes, get_keywords(topic or ""))
+
+    client = Neo4jClient()
+    if not client.driver:
+        result["error"] = "Neo4j driver could not be created"
+        return result
+    try:
+        with client.driver.session() as session:
+            session.run("RETURN 1")
+            for label in LABELS:
+                session.run(f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE")
+            for label in LABELS:
+                batch = [{"id": n["id"], "title": n["title"], "topic": n["topic"]} for n in nodes if n["label"] == label]
+                if batch:
+                    session.run(
+                        f"UNWIND $rows AS row MERGE (n:{label} {{id: row.id}}) "
+                        "SET n.title = row.title, n.name = row.title, n.project_id = $project_id, n.topic = row.topic",
+                        rows=batch, project_id=project_id,
+                    )
+            groups: dict = {}
+            for r in rels:
+                groups.setdefault((r["a_label"], r["b_label"]), []).append(r)
+            for (la, lb), batch in groups.items():
+                session.run(
+                    f"UNWIND $rows AS row MATCH (a:{la} {{id: row.a}}), (b:{lb} {{id: row.b}}) "
+                    "MERGE (a)-[r:RELATED_TO]->(b) SET r.overlap_count = row.count, r.overlap_keywords = row.keywords",
+                    rows=batch,
+                )
+    except Exception as e:  # noqa: BLE001
+        result["error"] = f"Neo4j service unavailable: {e}"
+        return result
+    finally:
+        client.close()
+
+    result["nodes_processed"] = len(nodes)
+    result["relationships_processed"] = len(rels)
+    result["seconds"] = round(time.time() - start_time, 3)
+    return result

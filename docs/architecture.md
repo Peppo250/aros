@@ -1,65 +1,73 @@
-# System Architecture & Data Pipelines
+# Architecture
 
-This document details the data structures, indexing pipelines, and service integrations that enable AROS to construct autonomous research dossiers.
+How a research run flows through AROS, and where each piece lives in the code.
 
 ---
 
-## 🗺️ Architectural Diagram
+## Pipeline
+
+A run is a dependency graph of stages executed in-process by `PipelineRunner`
+(`src/backend/app/pipeline/runner.py`, built in `pipeline/stages.py`). Independent stages run in
+parallel on a thread pool; every stage's status, attempts, duration, output metrics and quality
+issues are stored in `research_run_stages`, so a run can be watched live and resumed.
 
 ```mermaid
-graph TD
-    User([User]) -->|Starts Research| FE[React Frontend]
-    FE -->|POST /research/start| BE[FastAPI Backend]
-    BE -->|Triggers Webhook| n8n[n8n Workflow Engine]
-    
-    subgraph Core Pipeline
-        n8n -->|1. Scrapes Data| API[Paper/Patent APIs]
-        n8n -->|2. Inserts Records| Postgres[(PostgreSQL)]
-        n8n -->|3. Embeds Chunks| Ollama[Ollama Embeddings]
-        Ollama -->|4. Indexes Vectors| Qdrant[(Qdrant Vector DB)]
-        n8n -->|5. Connects Relations| Neo4j[(Neo4j Graph DB)]
-        n8n -->|6. Generates Dossier| LLM[Ollama Chat models]
+graph LR
+    subgraph Collect["Collect (parallel)"]
+        P[papers<br/>arXiv + OpenAlex]
+        C[citations<br/>most-cited + foundations]
+        G[github]
+        PT[patents]
+        D[datasets<br/>Hugging Face]
+        T[trends]
     end
-    
-    BE -->|Fetches Progress & Dossier| Postgres
-    BE -->|Fetches Graph Summary| Neo4j
-    BE -->|Runs QA Search| Qdrant
+    Collect --> EG{evidence gate}
+    EG --> E[embed<br/>Qdrant]
+    EG --> KG[graph<br/>Neo4j]
+    EG --> FS[fetch sources<br/>12 key papers in full]
+    FS --> R[reading<br/>works / limitations / open questions<br/>verified quotes]
+    E --> F
+    KG --> F
+    R --> F[fusion]
+    F --> GA[gap]
+    GA --> DI[directions<br/>+ questions for you]
+    DI --> N[novelty]
+    N --> PO[patent opportunity]
+    PO --> RP[report]
 ```
 
----
+| Stage group | What happens | Code |
+|---|---|---|
+| Collect | Six independent collectors, each optional; a failing source never fails the run | `app/sources/collectors.py`, `app/sources/registry.py` |
+| Evidence gate | Stops the run if too little or too off-topic evidence arrived | `app/pipeline/quality.py` (`check_evidence`) |
+| Embed / graph | Vector index (Qdrant) and knowledge graph (Neo4j); both optional | `app/services/qdrant_embedder.py`, `graph_builder.py` |
+| Fetch sources | Picks the field's canonical works and the most relevant recent papers, downloads and sections them | `app/services/deep_read.py` |
+| Reading | Per paper: what works, limitations, open questions, each with a quote verified against the text; off-topic papers are replaced | `deep_read.py` (`apply_findings`, `replace_off_topic`) |
+| Fusion → report | Structured analysis stages, each checked (completeness, grounding, originality, claim support) and repaired | `app/services/analysis_common.py`, `app/pipeline/claims.py`, `app/services/evidence.py` |
+| Directions | Research directions that must address verified limitations / open questions, plus questions for the user | `deep_read.py` (`validate_directions`) |
 
-## 🗄️ Database Architecture
+## Who writes
 
-AROS utilizes three distinct database styles to capture different aspects of research entities:
+* **Server mode**: AROS's own configured text model writes every stage (`app/llm/`: Ollama,
+  Anthropic, OpenAI and any OpenAI-compatible API over plain HTTP, per role).
+* **Client mode**: collection runs as usual, then the run waits in `awaiting_synthesis` and the
+  caller (an assistant through the MCP server in `src/mcp/`, or any HTTP client) writes each stage
+  through `/research-runs/{id}/synthesis/next` and `/synthesis/{stage}`. Submissions are held to
+  exactly the same quality checks.
 
-### 1. Relational Database: PostgreSQL
-PostgreSQL acts as the system of record for structured facts. Key models include:
-* **`Project`**: The research target (e.g., topic name).
-* **`ResearchRun`**: Represents an individual execution pipeline, storing status (e.g., `fusion_completed`, `report_completed`) and overall progress metrics.
-* **`Paper`**: Scientific literature collected from Semantic Scholar/ArXiv, including title, abstract, local pdf paths, and metadata.
-* **`Patent`**: Intellectual property retrieved from PatentsView/USPTO. Features strict validation checks and scoring metrics.
-* **`ReportV1`**: The final output dossier compiling next steps, commercial strategies, roadmap, and citation contexts.
+## Data
 
-### 2. Vector Database: Qdrant
-For Retrieval-Augmented Generation (RAG) and question-answering:
-* Text documents (papers, patents) are segmented into chunks of text.
-* Chunks are encoded via `nomic-embed-text` into 768-dimensional vectors.
-* Vector indices reside in the `research_chunks` collection.
-* Retrieval queries match query semantics against chunk payloads, returning top documents to contextualize the LLM.
+| Store | Holds | Required |
+|---|---|---|
+| PostgreSQL | Projects, runs and stages, collected items, readings and findings, every stage report | yes |
+| Qdrant | Embedded evidence chunks for semantic search / Q&A | no (stage skipped if unreachable) |
+| Neo4j | Papers, repositories, patents, datasets and trends linked by shared concepts | no (stage skipped if unreachable) |
 
-### 3. Graph Database: Neo4j
-To analyze citation ecosystems, co-authorship, and cross-patent overlaps:
-* Nodes represent entities: `Paper`, `Repository`, `Patent`, `Dataset`, and `Trend`.
-* Relationships denote semantic links: `RELATED_TO` based on keyword intersections and citation paths.
-* Centrality analysis highlights key papers or repositories that bridge different technologies (e.g., linking a paper to an active GitHub repo).
+## Providers and services
 
----
+Every model role (`llm`, `fast`, `fallback`, `embeddings`) is a `provider:model[@base_url]` spec with
+its own key, local or hosted (`app/core/config.py`, `app/llm/registry.py`). Data services can be
+local containers or hosted (Qdrant Cloud, Neo4j Aura, managed Postgres). See [setup](setup.md).
 
-## ⚡ Integration Details
-
-### Scraper API Fallbacks
-In [patent_search.py](file:///C:/Users/Porchezhian/Documents/Github%20Local/aros/src/backend/app/services/patent_search.py), requests pass through a tier-based API retrieval fallback system:
-1. **Tier 1 (API Keys Required)**: PatentsView / Lens.org / USPTO.
-2. **Tier 2 (Scraping)**: Google Patents (fallback JSON endpoints).
-3. **Tier 3 (Keyless REST)**: Europe PMC patent records.
-This ensures research fetches do not fail even if api credentials are unset.
+The older n8n-based orchestration is still available (`AROS_ORCHESTRATOR=n8n`, see
+[n8n workflows](n8n_workflows.md)); the in-process runner is the default.

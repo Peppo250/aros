@@ -1,5 +1,5 @@
 import re
-import ollama
+from app.llm.client import chat as llm_chat
 
 from app.services.retriever import retrieve
 
@@ -106,17 +106,13 @@ QUESTION:
 
     try:
 
-        response = ollama.chat(
-            model=model,
-            messages=[
+        response = llm_chat([
                 {
                     "role": "user",
                     "content": prompt
                 }
-            ]
-        )
-
-        answer = response["message"]["content"]
+            ])
+        answer = response.text
 
     except Exception as e:
 

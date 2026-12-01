@@ -1,23 +1,12 @@
-import ollama
+"""Backward-compatible shim. New code should use ``app.llm.client`` directly.
 
-def run_ollama_chat(messages, primary_model="qwen3:14b", fallback_model="qwen3:8b"):
-    """
-    Executes a chat session with Ollama, using a fallback model if the primary model fails.
-    """
-    try:
-        response = ollama.chat(
-            model=primary_model,
-            messages=messages
-        )
-        return response["message"]["content"], primary_model
-    except Exception as e:
-        print(f"Ollama error with model {primary_model}: {e}. Retrying with fallback model {fallback_model}...")
-        try:
-            response = ollama.chat(
-                model=fallback_model,
-                messages=messages
-            )
-            return response["message"]["content"], fallback_model
-        except Exception as fallback_err:
-            print(f"Ollama fallback error with model {fallback_model}: {fallback_err}")
-            raise fallback_err
+The ``primary_model``/``fallback_model`` arguments are ignored: models are chosen
+by configuration (AROS_LLM / AROS_LLM_FAST / AROS_LLM_FALLBACK), so the code base
+never hard-codes a model name.
+"""
+from app.llm.client import chat
+
+
+def run_ollama_chat(messages, primary_model=None, fallback_model=None, role="main", json_mode=False):
+    result = chat(messages, role=role, json_mode=json_mode)
+    return result.text, result.label

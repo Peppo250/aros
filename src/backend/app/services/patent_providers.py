@@ -34,7 +34,8 @@ def verify_patent_record(p: dict) -> bool:
     """
     Validates structural requirements and ignores placeholder patents.
     """
-    required_fields = ["patent_number", "title", "abstract", "source", "url", "publication_date"]
+    # publication_date is optional: never fabricate one (providers used to default to 2024-01-01)
+    required_fields = ["patent_number", "title", "abstract", "source", "url"]
     for field in required_fields:
         if not p.get(field):
             return False
@@ -49,7 +50,8 @@ def verify_patent_record(p: dict) -> bool:
     if not does_url_resolve(p["url"]):
         return False
 
-    if not isinstance(p["publication_date"], str) or not re.search(r'\d{4}', p["publication_date"]):
+    date = p.get("publication_date")
+    if date is not None and (not isinstance(date, str) or not re.search(r'\d{4}', date)):
         return False
 
     # Prevent known synthetic markers
@@ -107,7 +109,7 @@ def search_patentsview(topic: str, limit: int = 20) -> list:
                     "patent_number": p_id,
                     "title": r.get("patent_title") or "",
                     "abstract": r.get("patent_abstract") or "",
-                    "publication_date": r.get("patent_date") or "2024-01-01",
+                    "publication_date": r.get("patent_date") or None,
                     "source": "PatentsView",
                     "url": f"https://patents.google.com/patent/{p_id}/en",
                     "assignees": assignees,
@@ -150,7 +152,7 @@ def search_lens(topic: str, limit: int = 20) -> list:
                     "patent_number": p_num,
                     "title": doc.get("title") or "",
                     "abstract": doc.get("abstract") or "",
-                    "publication_date": doc.get("publication_date") or "2024-01-01",
+                    "publication_date": doc.get("publication_date") or None,
                     "source": "Lens.org",
                     "url": doc.get("lens_url") or f"https://www.lens.org/lens/patent/{p_num}",
                     "assignee": ", ".join([a.get("name") for a in doc.get("assignees", []) if a.get("name")]),
@@ -188,7 +190,7 @@ def search_uspto(topic: str, limit: int = 20) -> list:
                     "patent_number": p_num,
                     "title": doc.get("inventionTitle") or "",
                     "abstract": doc.get("abstractText") or "",
-                    "publication_date": doc.get("publicationDate") or "2024-01-01",
+                    "publication_date": doc.get("publicationDate") or None,
                     "source": "USPTO",
                     "url": f"https://patents.google.com/patent/US{p_num}/en",
                     "assignee": doc.get("assigneeName") or "",
@@ -236,7 +238,7 @@ def search_google_patents(query: str) -> list:
                         "patent_number": patent_number,
                         "title": patent_data.get("title", "").replace("&hellip;", "...").strip(),
                         "abstract": patent_data.get("snippet", "").replace("&hellip;", "...").strip(),
-                        "publication_date": patent_data.get("publication_date") or patent_data.get("filing_date") or "2024-01-01",
+                        "publication_date": patent_data.get("publication_date") or patent_data.get("filing_date") or None,
                         "source": "Google Patents",
                         "url": f"https://patents.google.com/patent/{patent_number}/en",
                         "assignee": patent_data.get("assignee") or "",
@@ -278,7 +280,7 @@ def search_europe_pmc(queries: list, limit: int = 20) -> list:
                         "patent_number": p_num,
                         "title": item.get("title") or "",
                         "abstract": item.get("abstractText") or item.get("title") or "",
-                        "publication_date": item.get("firstPublicationDate") or f"{item.get('pubYear')}-01-01" if item.get('pubYear') else "2024-01-01",
+                        "publication_date": item.get("firstPublicationDate") or (f"{item.get('pubYear')}" if item.get('pubYear') else None),
                         "source": "Europe PMC",
                         "url": f"https://europepmc.org/article/PAT/{p_num}",
                         "assignee": item.get("patentDetails", {}).get("patentAssignee") or "",

@@ -1,49 +1,40 @@
+import logging
 import os
+
 import requests
 from sqlalchemy.orm import Session
-from app.models.project import Project
-from app.models.research_run import ResearchRun
 
-def start_research_run(db: Session, topic: str) -> dict:
-    # 1. Create Project
-    project = Project(
-        title=topic,
-        topic=topic,
-        status="created"
-    )
-    db.add(project)
-    db.commit()
-    db.refresh(project)
+from app.core.config import get_settings
+from app.pipeline import orchestrator as pipeline
 
-    # 2. Create Research Run
-    run = ResearchRun(
-        project_id=project.id,
-        status="queued"
-    )
-    db.add(run)
-    db.commit()
-    db.refresh(run)
+log = logging.getLogger("aros.orchestrator")
 
-    # 3. Trigger n8n webhook
-    webhook_url = os.getenv("N8N_WEBHOOK_URL", "http://localhost:5678/webhook/research")
-    
-    payload = {
-        "project_id": str(project.id),
-        "run_id": str(run.id),
-        "topic": topic
-    }
-    
-    try:
-        requests.post(
-            webhook_url,
-            json=payload,
-            timeout=5
-        )
-    except Exception as e:
-        print(f"Failed to trigger n8n webhook: {e}")
 
-    return {
-        "run_id": str(run.id),
-        "project_id": str(project.id),
-        "status": run.status
-    }
+class QueueFull(RuntimeError):
+    pass
+
+
+def start_research_run(db: Session, topic: str, mode: str = "server") -> dict:
+    """Create a project + run and start the pipeline.
+
+    AROS_ORCHESTRATOR=inprocess (default) runs the stage graph in this process
+    (2 runs execute at once, the rest wait; AROS_MAX_QUEUED caps the backlog).
+    AROS_ORCHESTRATOR=n8n posts to N8N_WEBHOOK_URL for an external workflow.
+    """
+    s = get_settings()
+    max_queued = int(os.getenv("AROS_MAX_QUEUED", "10"))
+    if s.orchestrator != "n8n" and pipeline.active_count() >= max_queued:
+        raise QueueFull(f"{max_queued} runs already queued or running; try again later")
+    run = pipeline.create_run(db, topic, mode=mode)
+    if s.orchestrator == "n8n" and mode == "server":
+        try:
+            requests.post(s.n8n_webhook_url, timeout=5, json={
+                "project_id": str(run.project_id), "run_id": str(run.id), "topic": topic})
+        except Exception as e:  # noqa: BLE001
+            log.error("Failed to trigger n8n webhook: %s", e)
+            run.status, run.error = "failed", f"n8n webhook unreachable: {e}"
+            db.commit()
+    else:
+        pipeline.launch(str(run.id))
+    return {"run_id": str(run.id), "project_id": str(run.project_id), "status": run.status,
+            "orchestrator": s.orchestrator, "mode": mode}

@@ -1,288 +1,172 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight, BookOpenCheck, Bot, CheckCircle2, Compass, FlaskConical, Loader2, Plus, Server, XCircle } from 'lucide-react';
 import { api } from '../services/api';
-import { 
-  FolderKanban, 
-  PlayCircle, 
-  CheckCircle2, 
-  Award,
-  Plus,
-  ArrowRight,
-  TrendingUp,
-  Clock
-} from 'lucide-react';
+import { useApi } from '../lib/useApi';
+import { errorMessage, isRunning, timeAgo } from '../lib/format';
+import { Card, CardHeader, EmptyState, ErrorState, PageHeader, Skeleton, Stat } from '../components/ui';
+import { GradeBadge, RunStatusBadge } from '../components/status';
 
-const PROGRESS_MAP = {
-  "queued": 0,
-  "papers_completed": 10,
-  "github_completed": 20,
-  "patents_completed": 30,
-  "datasets_completed": 40,
-  "trends_completed": 50,
-  "citations_completed": 60,
-  "graph_completed": 70,
-  "fusion_completed": 80,
-  "gap_completed": 85,
-  "novelty_completed": 90,
-  "patent_completed": 95,
-  "report_completed": 99,
-  "completed": 100,
-  "failed": 0
-};
+function RunRow({ run }) {
+  return (
+    <li>
+      <Link to={`/runs/${run.run_id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2/60 sm:px-5">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-fg">{run.topic || 'Untitled run'}</p>
+          <p className="text-xs text-subtle">{timeAgo(run.created_at)}</p>
+        </div>
+        <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+          <RunStatusBadge status={run.status} />
+          {run.quality && <GradeBadge grade={run.quality} />}
+        </div>
+      </Link>
+    </li>
+  );
+}
+
+function ModelsCard() {
+  const { data, error, loading } = useApi(() => api.getHealth(false), 'health');
+  const roles = [
+    ['llm', 'Text model'],
+    ['fast', 'Fast model'],
+    ['embeddings', 'Embeddings'],
+  ];
+  return (
+    <Card aria-labelledby="models-title">
+      <CardHeader
+        id="models-title"
+        title="Backend"
+        icon={Server}
+        actions={<Link to="/system" className="text-xs font-medium text-primary hover:underline">Details</Link>}
+      />
+      <div className="px-4 py-3 text-sm sm:px-5">
+        {loading ? (
+          <Skeleton className="h-16 w-full" />
+        ) : error ? (
+          <p className="text-rose-700 dark:text-rose-300">{errorMessage(error)}</p>
+        ) : (
+          <dl className="space-y-2">
+            {roles.map(([k, label]) => {
+              const m = data?.models?.[k];
+              const bad = m?.status?.startsWith('error');
+              return (
+                <div key={k} className="flex flex-wrap justify-between gap-x-3">
+                  <dt className="text-subtle">{label}</dt>
+                  <dd className={bad ? 'break-all font-mono text-xs leading-5 text-rose-700 dark:text-rose-300' : 'break-all font-mono text-xs leading-5 text-muted'} title={m?.status}>
+                    {m?.spec || 'not set'}
+                    {bad && ' (not usable)'}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+const STEPS = [
+  { icon: FlaskConical, title: 'Collects', text: 'papers, citations, repositories, patents, datasets and trends, then checks there is enough relevant evidence.' },
+  { icon: BookOpenCheck, title: 'Reads', text: 'its key sources in full and extracts what works, limitations and open questions, each with a quote verified against the paper.' },
+  { icon: Compass, title: 'Proposes', text: 'research directions traced to those verified limitations, and asks you questions to choose between them.' },
+];
 
 export default function Dashboard() {
-  const [runs, setRuns] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const data = await api.getProjects();
-        setRuns(data);
-      } catch (err) {
-        console.error('Error loading projects', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadData();
-  }, []);
-
-  const totalProjects = new Set(runs.map(r => r.project_id || r.id)).size;
-  const activeRuns = runs.filter(r => r.status !== 'completed' && r.status !== 'failed').length;
-  const completedRuns = runs.filter(r => r.status === 'completed').length;
-  const avgNovelty = 0.78; // Hardcoded default placeholder value
-
-  const getStatusBadgeClass = (status) => {
-    switch (status) {
-      case 'completed':
-        return 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-      case 'failed':
-        return 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
-      case 'queued':
-        return 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
-      default:
-        return 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20';
-    }
-  };
+  const [poll, setPoll] = useState(0);
+  const { data, error, loading, reload } = useApi(() => api.listRuns({ limit: 100 }), 'dashboard-runs', { pollMs: poll });
+  const runs = data || [];
+  const active = runs.filter((r) => isRunning(r.status));
+  const awaiting = runs.filter((r) => r.status === 'awaiting_synthesis');
+  if (((active.length || awaiting.length) ? 5000 : 0) !== poll) setPoll(active.length || awaiting.length ? 5000 : 0);
+  const completed = runs.filter((r) => r.status === 'completed');
+  const failed = runs.filter((r) => r.status === 'failed');
+  const graded = runs.filter((r) => r.quality);
+  const passing = graded.filter((r) => r.quality === 'pass').length;
+  const scope = runs.length >= 100 ? 'of the newest 100 runs' : undefined;
 
   return (
-    <div className="space-y-8 animate-fadeIn">
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-3xl font-bold tracking-tight text-white">Research Workspace</h2>
-          <p className="text-slate-400 mt-1">Autonomous orchestration agent metrics and reports dashboard.</p>
+    <div className="space-y-8">
+      <PageHeader
+        title="Dashboard"
+        description="AROS turns a topic into a sourced research dossier, with directions you can trace back to what the papers actually say."
+        actions={
+          <Link to="/research/new" className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white hover:bg-accent-hover">
+            <Plus className="h-4 w-4" aria-hidden="true" /> New research
+          </Link>
+        }
+      />
+
+      {loading ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}
         </div>
-        <Link
-          to="/research/new"
-          className="inline-flex items-center justify-center space-x-2 bg-primary hover:bg-primary-hover text-white px-5 py-3 rounded-lg font-semibold transition-all duration-200 glow-indigo"
-        >
-          <Plus className="h-5 w-5" />
-          <span>New Research Run</span>
-        </Link>
-      </div>
-
-      {/* Overview stats cards grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        {/* Card 1: Total Projects */}
-        <div className="glass-panel p-6 rounded-xl relative overflow-hidden group hover:border-primary/30 transition-all duration-300">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-sm font-medium text-slate-400 uppercase tracking-wider">Total Projects</p>
-              <h3 className="text-3xl font-bold text-white mt-2">{loading ? '...' : totalProjects}</h3>
-            </div>
-            <div className="p-3 rounded-lg bg-indigo-500/10 text-primary">
-              <FolderKanban className="h-6 w-6" />
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-0 h-1 bg-gradient-to-r from-primary/40 to-transparent" />
+      ) : error && !data ? (
+        <Card><ErrorState title="Could not load runs" message={errorMessage(error)} onRetry={reload} /></Card>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Stat label="In progress" value={active.length} icon={Loader2} hint={awaiting.length ? `${awaiting.length} awaiting an assistant` : scope} />
+          <Stat label="Completed" value={completed.length} icon={CheckCircle2} hint={scope} />
+          <Stat label="Failed" value={failed.length} icon={XCircle} hint={scope} />
+          <Stat
+            label="Quality pass"
+            value={graded.length ? `${passing}/${graded.length}` : '—'}
+            icon={Bot}
+            hint={graded.length ? 'graded runs that passed' : 'no graded runs yet'}
+          />
         </div>
+      )}
 
-        {/* Card 2: Active Runs */}
-        <div className="glass-panel p-6 rounded-xl relative overflow-hidden group hover:border-indigo-400/30 transition-all duration-300">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-sm font-medium text-slate-400 uppercase tracking-wider">Active Pipeline Runs</p>
-              <h3 className="text-3xl font-bold text-white mt-2">{loading ? '...' : activeRuns}</h3>
-            </div>
-            <div className="p-3 rounded-lg bg-blue-500/10 text-secondary">
-              <PlayCircle className="h-6 w-6" />
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-0 h-1 bg-gradient-to-r from-secondary/40 to-transparent" />
-        </div>
-
-        {/* Card 3: Completed */}
-        <div className="glass-panel p-6 rounded-xl relative overflow-hidden group hover:border-emerald-500/30 transition-all duration-300">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-sm font-medium text-slate-400 uppercase tracking-wider">Completed Dossiers</p>
-              <h3 className="text-3xl font-bold text-white mt-2">{loading ? '...' : completedRuns}</h3>
-            </div>
-            <div className="p-3 rounded-lg bg-emerald-500/10 text-emerald-400">
-              <CheckCircle2 className="h-6 w-6" />
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500/40 to-transparent" />
-        </div>
-
-        {/* Card 4: Avg Novelty Score */}
-        <div className="glass-panel p-6 rounded-xl relative overflow-hidden group hover:border-accent/30 transition-all duration-300">
-          <div className="flex justify-between items-start">
-            <div>
-              <p className="text-sm font-medium text-slate-400 uppercase tracking-wider">Avg Novelty Score</p>
-              <h3 className="text-3xl font-bold text-white mt-2">
-                {loading ? '...' : `${(avgNovelty * 100).toFixed(0)}%`}
-              </h3>
-            </div>
-            <div className="p-3 rounded-lg bg-purple-500/10 text-accent">
-              <Award className="h-6 w-6" />
-            </div>
-          </div>
-          <div className="absolute bottom-0 inset-x-0 h-1 bg-gradient-to-r from-accent/40 to-transparent" />
-        </div>
-      </div>
-
-      {/* Main dashboard content sections */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Left column: Recent runs table (spans 2 cols) */}
-        <div className="lg:col-span-2 glass-panel p-6 rounded-xl space-y-6">
-          <div className="flex justify-between items-center">
-            <h4 className="text-xl font-bold text-white">Recent Research Runs</h4>
-            <Link to="/projects" className="text-sm text-primary hover:text-white flex items-center space-x-1 font-medium transition-all">
-              <span>View all runs</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
-
-          {loading ? (
-            <div className="py-12 flex justify-center items-center">
-              <div className="h-8 w-8 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
-            </div>
-          ) : runs.length === 0 ? (
-            <div className="py-12 text-center text-slate-500 border border-dashed border-border rounded-xl">
-              No runs recorded yet. Get started by entering your first topic!
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-border text-slate-400 text-xs font-semibold uppercase tracking-wider">
-                    <th className="pb-3">Topic / Subject</th>
-                    <th className="pb-3">Run ID</th>
-                    <th className="pb-3">Status</th>
-                    <th className="pb-3">Progress</th>
-                    <th className="pb-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/50 text-sm">
-                  {runs.slice(0, 5).map((run) => {
-                    const progressVal = PROGRESS_MAP[run.status] !== undefined ? PROGRESS_MAP[run.status] : 0;
-                    return (
-                      <tr key={run.run_id} className="hover:bg-bg-hover/30 transition-all">
-                        <td className="py-4 pr-3 font-semibold text-white truncate max-w-[200px]">
-                          {run.topic}
-                        </td>
-                        <td className="py-4 text-slate-400 font-mono text-xs">
-                          {run.run_id.slice(0, 8)}...
-                        </td>
-                        <td className="py-4">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusBadgeClass(run.status)}`}>
-                            {run.status.replace('_', ' ')}
-                          </span>
-                        </td>
-                        <td className="py-4">
-                          <div className="flex items-center space-x-2">
-                            <div className="w-16 bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                              <div 
-                                className="bg-primary h-full rounded-full transition-all duration-500" 
-                                style={{ width: `${progressVal}%` }}
-                              />
-                            </div>
-                            <span className="text-xs font-mono font-medium text-slate-300">{progressVal}%</span>
-                          </div>
-                        </td>
-                        <td className="py-4 text-right">
-                          <div className="flex justify-end space-x-3">
-                            <Link 
-                              to={`/runs/${run.run_id}`}
-                              className="text-xs text-primary hover:text-white font-medium bg-primary/10 hover:bg-primary px-3 py-1.5 rounded transition-all"
-                            >
-                              Track
-                            </Link>
-                            {run.status === 'completed' && (
-                              <Link 
-                                to={`/reports/${run.run_id}`}
-                                className="text-xs text-emerald-400 hover:text-white font-medium bg-emerald-500/10 hover:bg-emerald-500 px-3 py-1.5 rounded transition-all"
-                              >
-                                Dossier
-                              </Link>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {/* Right column: Quick information / guide card */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="space-y-6">
-          <div className="glass-panel p-6 rounded-xl space-y-4 relative overflow-hidden">
-            <div className="p-3 bg-primary/10 text-primary w-fit rounded-lg border border-primary/20">
-              <TrendingUp className="h-6 w-6" />
-            </div>
-            <h4 className="text-lg font-bold text-white">How AROS Pipeline Works</h4>
-            <p className="text-sm text-slate-400 leading-relaxed">
-              AROS triggers an automated backend research orchestration cycle through <strong>n8n webhooks</strong>.
-            </p>
-            <ul className="text-xs text-slate-400 space-y-2.5 font-medium">
-              <li className="flex items-center space-x-2">
-                <span className="h-1.5 w-1.5 bg-primary rounded-full"></span>
-                <span>1. Scrapes academic papers & patents</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <span className="h-1.5 w-1.5 bg-primary rounded-full"></span>
-                <span>2. Gathers Github repos & search trends</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <span className="h-1.5 w-1.5 bg-primary rounded-full"></span>
-                <span>3. Builds a knowledge graph model</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <span className="h-1.5 w-1.5 bg-primary rounded-full"></span>
-                <span>4. Analyzes novelty & patent whitespace</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <span className="h-1.5 w-1.5 bg-primary rounded-full"></span>
-                <span>5. Compiles synthesized final dossier report</span>
-              </li>
-            </ul>
-          </div>
+          {(active.length > 0 || awaiting.length > 0) && (
+            <Card aria-labelledby="active-title">
+              <CardHeader id="active-title" title="Working now" description="Updates every few seconds." />
+              <ul className="divide-y divide-border">
+                {[...active, ...awaiting].map((r) => <RunRow key={r.run_id} run={r} />)}
+              </ul>
+            </Card>
+          )}
+          <Card aria-labelledby="recent-title">
+            <CardHeader
+              id="recent-title"
+              title="Recent runs"
+              actions={
+                <Link to="/runs" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+                  All runs <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              }
+            />
+            {loading ? (
+              <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+            ) : runs.length === 0 ? (
+              <EmptyState
+                title="No runs yet"
+                action={<Link to="/research/new" className="text-sm font-medium text-primary hover:underline">Start your first research</Link>}
+              >
+                A run takes a few minutes: AROS collects evidence, reads the key papers and writes the dossier.
+              </EmptyState>
+            ) : (
+              <ul className="divide-y divide-border">
+                {runs.slice(0, 8).map((r) => <RunRow key={r.run_id} run={r} />)}
+              </ul>
+            )}
+          </Card>
+        </div>
 
-          <div className="glass-panel p-6 rounded-xl space-y-4">
-            <div className="flex items-center space-x-2 text-slate-200">
-              <Clock className="h-5 w-5 text-accent" />
-              <h4 className="text-base font-bold">Recent Graph Counts</h4>
-            </div>
-            <p className="text-xs text-slate-400">
-              Visualizes cross-connections across all data endpoints to discover white space.
-            </p>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-bg-hover/40 border border-border/50 p-3 rounded-lg text-center">
-                <span className="text-xs text-slate-400">Graph Nodes</span>
-                <p className="text-xl font-bold text-white mt-1">1,248</p>
-              </div>
-              <div className="bg-bg-hover/40 border border-border/50 p-3 rounded-lg text-center">
-                <span className="text-xs text-slate-400">Relationships</span>
-                <p className="text-xl font-bold text-white mt-1">4,912</p>
-              </div>
-            </div>
-          </div>
+        <div className="space-y-6">
+          <Card aria-labelledby="how-title">
+            <CardHeader id="how-title" title="What a run does" />
+            <ol className="space-y-3 px-4 py-4 sm:px-5">
+              {STEPS.map(({ icon: Icon, title, text }) => (
+                <li key={title} className="flex gap-3 text-sm">
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <p className="text-muted"><span className="font-semibold text-fg">{title}</span> {text}</p>
+                </li>
+              ))}
+            </ol>
+          </Card>
+          <ModelsCard />
         </div>
       </div>
     </div>

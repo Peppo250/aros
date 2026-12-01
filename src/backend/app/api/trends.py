@@ -1,3 +1,6 @@
+from uuid import UUID
+from fastapi import HTTPException
+from app.sources.registry import get_source
 from fastapi import APIRouter
 from fastapi import Depends
 from sqlalchemy.orm import Session
@@ -17,50 +20,10 @@ def collect_trends(
     payload: dict,
     db: Session = Depends(get_db)
 ):
-    topic = payload.get("topic")
-    results = search_trends(topic)
-
-    inserted = 0
-
-    for item in results:
-        title = item.get("title")
-        if not title:
-            continue
-
-        # Prevent duplicate inserts for the same project & title
-        existing = (
-            db.query(TrendSignal)
-            .filter(
-                TrendSignal.project_id == project_id,
-                TrendSignal.title == title
-            )
-            .first()
-        )
-
-        if existing:
-            continue
-
-        row = TrendSignal(
-            project_id=project_id,
-            topic=topic,
-            source=item["source"],
-            title=title,
-            description=item["description"],
-            url=item["url"],
-            trend_score=item["trend_score"],
-            relevance_score=item["relevance_score"],
-            published_at=item["published_at"],
-            raw_data=item["raw_data"]
-        )
-
-        db.add(row)
-        inserted += 1
-
-    db.commit()
-
-    return {
-        "inserted": inserted
-    }
+    topic = (payload or {}).get("topic")
+    if not topic:
+        raise HTTPException(status_code=400, detail="'topic' is required")
+    return get_source("trends")(db, project_id, topic)
 
 
 @router.get("/project/{project_id}")

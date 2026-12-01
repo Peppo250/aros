@@ -24,9 +24,10 @@ def search_citations(
             params={
                 "query": topic,
                 "limit": limit,
-                "fields": "title,authors,year,citationCount,influentialCitationCount,url"
+                "fields": "title,authors,year,citationCount,influentialCitationCount,url,openAccessPdf,externalIds,abstract"
             },
-            timeout=10
+            headers={"x-api-key": os.environ["SEMANTIC_SCHOLAR_API_KEY"]} if os.getenv("SEMANTIC_SCHOLAR_API_KEY") else None,
+            timeout=15
         )
         print(f"Semantic Scholar responded with status code: {response.status_code}")
         
@@ -64,13 +65,14 @@ def search_citations(
     if use_fallback:
         print(f"Searching citations for topic: '{topic}' via OpenAlex fallback")
         try:
+            from app.sources.http import with_api_keys
             response = requests.get(
                 openalex_url,
-                params={
+                params=with_api_keys(openalex_url, {
                     "search": topic,
                     "per_page": limit
-                },
-                timeout=10
+                }),
+                timeout=15
             )
             print(f"OpenAlex responded with status code: {response.status_code}")
             if response.status_code == 200:

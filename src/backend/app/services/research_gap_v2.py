@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.models.fusion_report_v2 import FusionReportV2
 from app.services.research_gap_v2_storage import save_research_gap_report_v2
-from app.services.ollama_client import run_ollama_chat
+from app.services.analysis_common import run_structured_stage
 from app.services.json_parser import extract_json_from_text
 
 def extract_json(text: str) -> dict:
@@ -101,12 +101,17 @@ You MUST return a JSON object with the following fields:
         {"role": "user", "content": user_prompt}
     ]
 
-    start_time = time.time()
-    raw_response, model_used = run_ollama_chat(messages)
-    generation_time_ms = int((time.time() - start_time) * 1000)
-
-    # Parse
-    sections = extract_json(raw_response)
+    gen = run_structured_stage(
+        db, project_id, messages,
+        stage='gap',
+        text_fields=['saturated_areas', 'underexplored_areas', 'missing_implementations', 'missing_datasets', 'patent_white_spaces', 'emerging_opportunities', 'high_impact_research_directions', 'ieee_publication_opportunities', 'commercial_opportunities', 'recommended_research_projects', 'executive_summary'],
+        number_fields=[],
+        confidence_field='confidence_score',
+        short_fields=set([]),
+        min_grounding=1,
+    )
+    raw_response, model_used, generation_time_ms = gen.raw, gen.model, gen.latency_ms
+    sections = gen.sections
     confidence_score_val = sections.pop("confidence_score", 0.0)
 
     # Save
@@ -121,4 +126,5 @@ You MUST return a JSON object with the following fields:
         full_report=raw_response
     )
 
+    report.aros_quality = gen.quality
     return report

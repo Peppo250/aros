@@ -1,40 +1,65 @@
 import re
-import json
-from app.services.ollama_client import run_ollama_chat
+from app.llm.client import generate_json
 
-def validate_patents_batch(patents: list, topic: str) -> dict:
-    """
-    Validates retrieved patents in batch using LLM reasoning and filters weak matches.
+def validate_patents_batch(patents: list, topic: str, batch_size: int = 12) -> dict:
+    """LLM relevance check, in small batches so prompts fit any model's context.
+
+    Returns {patent_number: {"validation_score": 0-10, "reasoning": str}} only for
+    patents the model actually scored. Callers fall back to lexical relevance for
+    the rest; nothing is auto-approved on failure.
     """
     if not patents:
         return {}
-        
-    patents_list_text = ""
-    for p in patents:
-        patents_list_text += f"Number: {p.get('patent_number')}\nTitle: {p.get('title')}\nAbstract: {p.get('abstract')}\n\n"
-        
     system_prompt = (
-        "You are a Patent Validation Agent.\n"
-        "For each patent in the provided list, assess if it is genuinely relevant to the research topic.\n"
-        "Assign a validation score from 0 to 10 (where >=6 means relevant, and <6 means irrelevant or weak match).\n"
-        "Be strict: for 'edge ai mesh', patents on medical meshes, mechanical meshes, or 3D graphics mesh renderers are NOT relevant (score < 6).\n"
-        "You MUST return a JSON object mapping each patent_number to its validation_score (integer 0-10) and a brief reasoning string: {\"US10452382B2\": {\"validation_score\": 8, \"reasoning\": \"...\"}}"
+        "You are a patent relevance examiner. For each patent, judge whether it is genuinely about the "
+        "research topic's technical field. Score 0-10: >= 6 relevant, < 6 irrelevant or a weak match. "
+        "Be strict about homonyms: a patent that shares a word with the topic but belongs to a different "
+        "field (e.g. a surgical 'mesh' for a networking topic) is irrelevant. "
+        'Return JSON: {"<patent number>": {"validation_score": <0-10>, "reasoning": "<one sentence>"}, ...}'
     )
-    user_prompt = f"Topic: {topic}\n\nPatents:\n{patents_list_text}"
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": user_prompt}
-    ]
-    
-    try:
-        raw_response, _ = run_ollama_chat(messages, primary_model="qwen2.5:1.5b", fallback_model="qwen3:8b")
-        match = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", raw_response)
-        json_str = match.group(1).strip() if match else raw_response.strip()
-        data = json.loads(json_str)
-        return data
-    except Exception as e:
-        print(f"Validation Agent batch parsing failed: {e}. Defaulting all to score 8.")
-        return {p.get("patent_number"): {"validation_score": 8, "reasoning": "Fallback passing"} for p in patents}
+    def judge(batch: list) -> tuple[list, dict | None]:
+        listing = "\n\n".join(
+            f"Number: {p.get('patent_number')}\nTitle: {p.get('title')}\n"
+            f"Abstract: {(p.get('abstract') or '')[:500]}"
+            for p in batch
+        )
+        try:
+            return batch, generate_json(
+                [{"role": "system", "content": system_prompt},
+                 {"role": "user", "content": f"Topic: {topic}\n\nPatents:\n{listing}"}],
+                expect=dict, role="fast", max_tokens=60 * batch_size + 100,
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"Patent validation batch failed ({e}); lexical fallback will be used for {len(batch)} patents")
+            return batch, None
+
+    # Batches are independent: run them concurrently (the LLM client's per-service
+    # limit keeps a local GPU serialized, hosted APIs run them in parallel).
+    from concurrent.futures import ThreadPoolExecutor
+
+    batches = [patents[i:i + batch_size] for i in range(0, len(patents), batch_size)]
+    with ThreadPoolExecutor(max_workers=min(len(batches), 4)) as pool:
+        judged = list(pool.map(judge, batches))
+
+    results: dict = {}
+    for batch, data in judged:
+        if data is None:
+            continue
+        wanted = {str(p.get("patent_number")) for p in batch}
+        for num, info in data.items():
+            if str(num) not in wanted:
+                continue
+            if isinstance(info, (int, float)):
+                info = {"validation_score": info}
+            if isinstance(info, dict):
+                try:
+                    score = float(info.get("validation_score", info.get("score")))
+                except (TypeError, ValueError):
+                    continue
+                results[str(num)] = {"validation_score": max(0.0, min(10.0, score)),
+                                     "reasoning": str(info.get("reasoning", ""))[:300]}
+    return results
+
 
 def calculate_scores(patents: list, topic: str, queries: list) -> list:
     """
