@@ -1,37 +1,16 @@
-import os
-from qdrant_client import QdrantClient
+"""Backward-compatible single-chunk API; prefer vector_store.index_project (batched)."""
 from qdrant_client.models import PointStruct
 
-from app.services.embedder import embed
-
-qdrant_host = os.getenv("QDRANT_HOST", "localhost")
-qdrant_port = int(os.getenv("QDRANT_PORT", "6333"))
-
-client = QdrantClient(
-    host=qdrant_host,
-    port=qdrant_port
-)
+from app.llm.client import embed_texts
+from app.services.vector_store import client, ensure_collection
 
 
 def store_chunk(chunk):
-
-    vector = embed(chunk.content)
-
-    client.upsert(
-        collection_name="research_chunks",
-        points=[
-            PointStruct(
-                id=str(chunk.id),
-                vector=vector,
-                payload={
-                    "paper_id": str(chunk.paper_id) if chunk.paper_id else None,
-                    "patent_id": str(chunk.patent_id) if chunk.patent_id else None,
-                    "chunk_id": str(chunk.id),
-                    "chunk_index": chunk.chunk_index,
-                    "content": chunk.content
-                }
-            )
-        ]
-    )
-
+    vector = embed_texts([chunk.content])[0]
+    client().upsert(collection_name=ensure_collection(len(vector)), points=[PointStruct(
+        id=str(chunk.id), vector=vector, payload={
+            "paper_id": str(chunk.paper_id) if chunk.paper_id else None,
+            "patent_id": str(chunk.patent_id) if chunk.patent_id else None,
+            "chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "content": chunk.content,
+        })])
     return True

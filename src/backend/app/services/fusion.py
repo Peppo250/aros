@@ -1,4 +1,4 @@
-import ollama
+from app.llm.client import chat as llm_chat
 
 from app.services.retriever import retrieve
 def fuse_knowledge(
@@ -54,15 +54,12 @@ Analyze:
 Return a structured report.
 """
 
-    response = ollama.chat(
-        model=model,
-        messages=[
+    response = llm_chat([
             {
                 "role": "user",
                 "content": prompt
             }
-        ]
-    )
+        ])
 
-    return response["message"]["content"]
+    return response.text
 

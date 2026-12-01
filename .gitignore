@@ -4,7 +4,7 @@
 
 # =========================
 
-**pycache**/
+__pycache__/
 *.py[cod]
 *$py.class
 
@@ -227,3 +227,11 @@ research_outputs/
 patent_exports/
 literature_exports/
 fusion_reports/
+
+# AROS evaluation outputs and local logs
+eval/results*/
+eval/*.log
+
+# Local evaluation artefacts
+eval/server.log
+eval/results-smoke/

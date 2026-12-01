@@ -1,0 +1,19 @@
+{
+  "threshold": 0.7105,
+  "balanced_accuracy": 0.8858,
+  "tpr": 0.7913,
+  "tnr": 0.9803,
+  "auc": 0.9332,
+  "positives": 254,
+  "negatives": 254,
+  "model": "nomic-embed-text",
+  "runs": [
+    "30598b8e-8d3e-4497-a896-03bb42687650",
+    "1b5bd1af-a103-4632-a946-c7dd0aaaebce",
+    "775ea4dd-9348-4ea5-b8f7-5585f49a15d1",
+    "7719452a-84e2-4024-b132-71a2cb8bbf08",
+    "b52c4f0d-53fd-4e99-bad4-ce6098236132"
+  ],
+  "pos_mean": 0.7888,
+  "neg_mean": 0.6256
+}

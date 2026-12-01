@@ -1,0 +1,66 @@
+name: Release images
+
+# On a version tag (v2.0.0, ...): run the tests, then build and publish the backend and MCP
+# server images to GitHub Container Registry. Each publish is recorded as a deployment of the
+# "ghcr" environment, so it shows in the repository's Deployments panel.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r src/mcp/requirements.txt pytest
+      - env:
+          DATABASE_URL: "sqlite://"
+        run: python -m pytest tests/unit -q
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    environment:
+      name: ghcr
+      url: https://github.com/${{ github.repository }}/pkgs/container/aros-backend
+    strategy:
+      matrix:
+        include:
+          - image: aros-backend
+            context: src/backend
+          - image: aros-mcp
+            context: src/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

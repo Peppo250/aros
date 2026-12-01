@@ -1,11 +1,6 @@
-import ollama
+from app.llm.client import embed_texts
 
 
-def embed(text):
-
-    response = ollama.embeddings(
-        model="nomic-embed-text",
-        prompt=text
-    )
-
-    return response["embedding"]
+def embed(text: str) -> list[float]:
+    """Embed one text with the configured embedding model (AROS_EMBEDDINGS)."""
+    return embed_texts([text])[0]

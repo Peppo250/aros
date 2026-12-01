@@ -1,140 +1,97 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
+const API_KEY = import.meta.env.VITE_AROS_API_KEY;
 
 const client = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
+    // Only sent when the backend requires it (AROS_API_KEY set server-side).
+    ...(API_KEY ? { 'X-API-Key': API_KEY } : {}),
   },
 });
 
-// Helper functions for API calls
+const get = async (url, config) => (await client.get(url, config)).data;
+
+// Thin wrappers over the AROS HTTP API (src/backend/app/api/research_runs.py, research.py, main.py).
+// Every call throws the axios error on failure; show it with errorMessage() from lib/format.
 export const api = {
-  // 1. Start a new research run
-  startResearch: async (topic) => {
-    const response = await client.post('/research/start', { topic });
-    // Save locally to track projects/runs since GET /projects might not exist
-    saveLocalRun({
-      run_id: response.data.run_id,
-      project_id: response.data.project_id,
-      topic,
-      status: response.data.status,
-      created_at: new Date().toISOString(),
-    });
+  /** POST /research/start. mode: "server" (AROS's model writes) | "client" (an assistant writes via MCP). */
+  startResearch: async (topic, mode) => {
+    const response = await client.post('/research/start', { topic, ...(mode ? { mode } : {}) });
+    rememberRun(response.data?.run_id);
     return response.data;
   },
 
-  // 2. Poll research run status
-  getRunStatus: async (runId) => {
-    const response = await client.get(`/research-runs/${runId}`);
-    updateLocalRunStatus(runId, response.data.status);
-    return response.data;
+  /** GET /research-runs/ newest first. q filters topic (substring), status filters exact status. */
+  listRuns: ({ q, status, limit = 100 } = {}) =>
+    get('/research-runs/', { params: { limit, ...(q ? { q } : {}), ...(status ? { status } : {}) } }),
+
+  /** GET /research-runs/{id}: status, progress, per-stage status, attempts, durations, summaries. */
+  getRun: (runId) => get(`/research-runs/${runId}`),
+
+  /** GET /research-runs/{id}/quality: grade, score, per-stage scores and issues, evidence gate. */
+  getRunQuality: (runId) => get(`/research-runs/${runId}/quality`),
+
+  /** GET /research-runs/{id}/evidence: collected items and stage_reports. */
+  getRunEvidence: (runId) => get(`/research-runs/${runId}/evidence`),
+
+  /** GET /research-runs/{id}/readings: deep readings, findings, directions, questions_for_user. */
+  getRunReadings: (runId) => get(`/research-runs/${runId}/readings`),
+
+  /** GET /research-runs/{id}/result: final dossier. 404 until the report stage has written it. */
+  getRunResult: (runId) => get(`/research-runs/${runId}/result`),
+
+  /** GET /research-runs/{id}/synthesis: client-mode stage list and the next stage to write. */
+  getSynthesisState: (runId) => get(`/research-runs/${runId}/synthesis`),
+
+  /** POST /research-runs/{id}/resume: re-run a failed/interrupted run, reusing finished stages. */
+  resumeRun: async (runId) => (await client.post(`/research-runs/${runId}/resume`)).data,
+
+  /** DELETE /research-runs/{id}: deletes the run (and its project data when no other run uses it). */
+  deleteRun: async (runId) => {
+    const data = (await client.delete(`/research-runs/${runId}`)).data;
+    forgetRun(runId);
+    return data;
   },
 
-  // 3. Get final report dossier
-  getRunResult: async (runId) => {
-    const response = await client.get(`/research-runs/${runId}/result`);
-    return response.data;
-  },
-
-  // 4. Get Graph Summary
-  getGraphSummary: async (projectId) => {
-    try {
-      const response = await client.get(`/graph/project/${projectId}`);
-      return response.data;
-    } catch (error) {
-      console.warn(`Failed to fetch graph for project ${projectId}, falling back to placeholder.`, error);
-      // Fallback placeholder structure
-      return {
-        project_id: projectId,
-        nodes_count: 148,
-        relationships_count: 382,
-        entity_counts: {
-          papers: 42,
-          repositories: 28,
-          patents: 15,
-          datasets: 8,
-          trends: 55,
-        }
-      };
-    }
-  },
-
-  // 5. Get List of Projects
-  getProjects: async () => {
-    try {
-      const response = await client.get('/projects');
-      const localRuns = getLocalRuns();
-      if (Array.isArray(response.data)) {
-        const dbRuns = response.data.map(proj => ({
-          run_id: proj.id,
-          project_id: proj.id,
-          topic: proj.topic || proj.title || 'Untitled Research',
-          status: 'completed',
-          created_at: proj.created_at || new Date().toISOString()
-        }));
-        
-        // Merge: keep localRuns (which have active status/progress) and append missing dbRuns
-        const merged = [...localRuns];
-        dbRuns.forEach(dRun => {
-          if (!merged.some(m => m.project_id === dRun.project_id || m.run_id === dRun.run_id)) {
-            merged.push(dRun);
-          }
-        });
-        return merged;
-      }
-      return localRuns;
-    } catch (error) {
-      console.warn('Projects endpoint failed/unavailable, falling back to local history.', error);
-      return getLocalRuns();
-    }
-  }
+  /** GET /health. probe=true sends one tiny request to every configured model (costs a few tokens). */
+  getHealth: (probe = false) =>
+    get('/health', { params: probe ? { probe: true } : {}, timeout: probe ? 180000 : 15000 }),
 };
 
-// --- Local Storage Helpers to ensure resilience and robustness ---
-const LOCAL_STORAGE_KEY = 'aros_runs_history';
+// The server is the source of truth for runs. This browser only remembers the ids it started, so
+// the runs list can mark them; nothing here is ever shown as run data.
+const LOCAL_STORAGE_KEY = 'aros_started_runs';
 
-function getLocalRuns() {
-  const data = localStorage.getItem(LOCAL_STORAGE_KEY);
-  if (!data) {
-    // Return some seed data if empty so the UI looks beautiful out-of-the-box
-    const defaultData = [
-      {
-        run_id: 'a7b7d374-2380-4228-b2f3-1e7a3e4b7c67',
-        project_id: '84906553-9a61-4abd-9f36-df37a29fa51c',
-        topic: 'Edge AI Mesh Networks',
-        status: 'completed',
-        created_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-      },
-      {
-        run_id: 'd1c81a00-7477-427b-9406-140e98b7e6fd',
-        project_id: '78482e7f-b74d-426e-bd3e-60f4c15e8d8e',
-        topic: 'Neuromorphic Sensor Fusion',
-        status: 'fusion_completed',
-        created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-      }
-    ];
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(defaultData));
-    return defaultData;
-  }
-  return JSON.parse(data);
-}
-
-function saveLocalRun(run) {
-  const runs = getLocalRuns();
-  // Avoid duplicates
-  if (!runs.some(r => r.run_id === run.run_id)) {
-    runs.unshift(run);
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(runs));
+function readIds() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || '[]');
+    return Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
   }
 }
 
-function updateLocalRunStatus(runId, status) {
-  const runs = getLocalRuns();
-  const index = runs.findIndex(r => r.run_id === runId);
-  if (index !== -1) {
-    runs[index].status = status;
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(runs));
+function writeIds(ids) {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(ids.slice(0, 200)));
+  } catch {
+    // storage unavailable (private window): nothing to remember
   }
+}
+
+function rememberRun(runId) {
+  if (runId) writeIds([runId, ...readIds().filter((x) => x !== runId)]);
+}
+
+function forgetRun(runId) {
+  writeIds(readIds().filter((x) => x !== runId));
+}
+
+export function startedHere(runId) {
+  return readIds().includes(runId);
 }

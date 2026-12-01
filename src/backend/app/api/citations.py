@@ -1,3 +1,6 @@
+from uuid import UUID
+from fastapi import HTTPException
+from app.sources.registry import get_source
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -16,51 +19,10 @@ def collect_citations(
     payload: dict,
     db: Session = Depends(get_db)
 ):
-    topic = payload.get("topic")
-    results = search_citations(topic)
-
-    inserted = 0
-
-    for item in results:
-        title = item.get("paper_title")
-        if not title:
-            continue
-
-        # Prevent duplicate inserts for the same project & paper title
-        existing = (
-            db.query(CitationRecord)
-            .filter(
-                CitationRecord.project_id == project_id,
-                CitationRecord.paper_title == title
-            )
-            .first()
-        )
-
-        if existing:
-            continue
-
-        row = CitationRecord(
-            project_id=project_id,
-            topic=topic,
-            paper_title=title,
-            authors=item.get("authors"),
-            authors_json=item.get("authors_json"),
-            year=item.get("year"),
-            citation_count=item.get("citation_count"),
-            influential_citation_count=item.get("influential_citation_count"),
-            source=item.get("source"),
-            url=item.get("url"),
-            raw_data=item.get("raw_data")
-        )
-
-        db.add(row)
-        inserted += 1
-
-    db.commit()
-
-    return {
-        "inserted": inserted
-    }
+    topic = (payload or {}).get("topic")
+    if not topic:
+        raise HTTPException(status_code=400, detail="'topic' is required")
+    return get_source("citations")(db, project_id, topic)
 
 
 @router.get("/project/{project_id}")

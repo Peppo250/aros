@@ -4,13 +4,20 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AROS Intelligence | Autonomous Research Orchestration System</title>
-    <meta name="description" content="AROS (Autonomous Research Orchestration System) is an AI agent-driven intelligence compilation platform that gathers literature, code repositories, search trends, and patent whitespace to generate synthesized technical dossiers." />
-    
-    <!-- Google Fonts: Inter -->
+    <title>AROS | Research Dossiers</title>
+    <meta name="description" content="AROS (Autonomous Research Orchestration System) collects papers, repositories, patents, datasets and trends on a topic, reads its key sources in full, and proposes research directions traced to verified limitations." />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+      // Apply the saved theme before first paint (see src/lib/theme.js).
+      (function () {
+        var pref = 'system';
+        try { pref = localStorage.getItem('aros-theme') || 'system'; } catch (e) {}
+        var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.documentElement.classList.add('dark');
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

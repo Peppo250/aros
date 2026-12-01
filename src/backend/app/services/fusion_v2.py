@@ -10,10 +10,10 @@ from app.models.trend import TrendSignal
 from app.models.citation import CitationRecord
 from app.services.graph_builder import Neo4jClient
 from app.services.fusion_v2_storage import save_fusion_report_v2
-from app.services.ollama_client import run_ollama_chat
+from app.services.analysis_common import fit_context, run_structured_stage
 from app.services.json_parser import extract_json_from_text
+from app.pipeline.quality import topic_relevance
 
-MAX_CONTEXT_CHARS = 12000
 
 def extract_json(text: str) -> dict:
     fields = [
@@ -64,7 +64,7 @@ def generate_fusion_report_v2(
     
     # 1. Papers: Top 15 ranked by year DESC
     papers = db.query(Paper).filter(Paper.project_id == project_id).all()
-    papers_sorted = sorted(papers, key=lambda x: x.year or 0, reverse=True)
+    papers_sorted = sorted(papers, key=lambda x: (round(topic_relevance(f"{x.title} {x.abstract}", topic), 1), x.year or 0), reverse=True)
     top_papers = papers_sorted[:15]
 
     # 2. GitHub repos: Top 15 ranked by stars DESC
@@ -172,13 +172,7 @@ def generate_fusion_report_v2(
         context_parts.append(t_text)
 
     # Join and check limit
-    full_context = ""
-    for part in context_parts:
-        if len(full_context) + len(part) + 50 > MAX_CONTEXT_CHARS:
-            # Add warning/truncation indicator
-            full_context += "\n...[Context truncated to fit within token limit]...\n"
-            break
-        full_context += part + "\n"
+    full_context = fit_context(context_parts)
 
     # --- Upgrade 3: Form Supporting Evidence Dict ---
     supporting_evidence = {
@@ -290,12 +284,16 @@ You MUST return a JSON object with the following fields:
 
     # --- Upgrade 4: Call Ollama with Fallback ---
     import time
-    start_time = time.time()
-    raw_response, model_used = run_ollama_chat(messages)
-    generation_time_ms = int((time.time() - start_time) * 1000)
-
-    # Parse JSON
-    sections = extract_json(raw_response)
+    gen = run_structured_stage(
+        db, project_id, messages,
+        stage='fusion',
+        text_fields=['research_landscape', 'influential_work', 'implementations', 'patent_activity', 'datasets', 'emerging_trends', 'knowledge_graph_insights', 'consensus_findings', 'contradictions', 'research_opportunities', 'executive_summary'],
+        number_fields=[],
+        confidence_field='confidence',
+        short_fields=set(['contradictions', 'knowledge_graph_insights']),
+    )
+    raw_response, model_used, generation_time_ms = gen.raw, gen.model, gen.latency_ms
+    sections = gen.sections
     confidence_val = sections.pop("confidence", 0.0)
 
     # --- Prepare Counts Dict ---
@@ -336,4 +334,5 @@ You MUST return a JSON object with the following fields:
         confidence=confidence_val
     )
 
+    report.aros_quality = gen.quality
     return report

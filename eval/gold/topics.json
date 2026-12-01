@@ -1,0 +1,68 @@
+{
+  "_about": "Gold sets for AROS evaluation. seminal_works: canonical, widely cited papers any competent literature search on the topic should surface (retrieval recall). relevance_terms: domain vocabulary used to judge whether a retrieved item is on-topic (retrieval precision); deliberately broader than the topic string the ranker uses, so precision is not judged by the ranker's own signal. key_concepts: what a competent dossier should discuss ('a|b' = aliases).",
+  "topics": [
+    {
+      "id": "federated-learning",
+      "topic": "federated learning",
+      "seminal_works": [
+        "Communication-Efficient Learning of Deep Networks from Decentralized Data",
+        "Advances and Open Problems in Federated Learning",
+        "Federated Learning: Challenges, Methods, and Future Directions",
+        "Federated Optimization in Heterogeneous Networks",
+        "SCAFFOLD: Stochastic Controlled Averaging for Federated Learning",
+        "Federated Machine Learning: Concept and Applications"
+      ],
+      "relevance_terms": ["federated", "decentralized data", "client", "clients", "aggregation", "on-device", "privacy-preserving", "collaborative learning", "fedavg"],
+      "key_concepts": ["federated averaging|fedavg", "non-iid|heterogeneous data|data heterogeneity", "privacy|differential privacy", "communication|communication efficiency|communication cost", "aggregation|secure aggregation", "clients|client devices|edge devices"]
+    },
+    {
+      "id": "rag",
+      "topic": "retrieval-augmented generation",
+      "seminal_works": [
+        "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+        "REALM: Retrieval-Augmented Language Model Pre-Training",
+        "Dense Passage Retrieval for Open-Domain Question Answering",
+        "Improving language models by retrieving from trillions of tokens",
+        "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+        "Retrieval-Augmented Generation for Large Language Models: A Survey"
+      ],
+      "relevance_terms": ["retrieval", "retriever", "rag", "augmented", "knowledge-intensive", "question answering", "language model", "llm", "dense passage"],
+      "key_concepts": ["retriever|retrieval", "large language model|llm|language model", "hallucination", "knowledge-intensive|knowledge intensive|open-domain", "dense retrieval|dense passage|embedding", "question answering|qa"]
+    },
+    {
+      "id": "gnn",
+      "topic": "graph neural networks",
+      "seminal_works": [
+        "Semi-Supervised Classification with Graph Convolutional Networks",
+        "Graph Attention Networks",
+        "Inductive Representation Learning on Large Graphs",
+        "How Powerful are Graph Neural Networks?",
+        "A Comprehensive Survey on Graph Neural Networks",
+        "Neural Message Passing for Quantum Chemistry"
+      ],
+      "relevance_terms": ["graph", "graphs", "gnn", "gnns", "node", "message passing", "graph convolutional", "graph attention", "link prediction"],
+      "key_concepts": ["message passing", "graph convolutional|gcn", "graph attention|gat", "node classification|node", "over-smoothing|oversmoothing|expressive power|expressiveness", "link prediction|graph classification"]
+    },
+    {
+      "id": "diffusion",
+      "topic": "diffusion models image generation",
+      "seminal_works": [
+        "Denoising Diffusion Probabilistic Models",
+        "High-Resolution Image Synthesis with Latent Diffusion Models",
+        "Diffusion Models Beat GANs on Image Synthesis",
+        "Score-Based Generative Modeling through Stochastic Differential Equations",
+        "Hierarchical Text-Conditional Image Generation with CLIP Latents",
+        "Classifier-Free Diffusion Guidance"
+      ],
+      "relevance_terms": ["diffusion", "denoising", "score-based", "image synthesis", "image generation", "text-to-image", "generative", "latent diffusion"],
+      "key_concepts": ["denoising", "latent diffusion|latent space", "text-to-image|text to image", "guidance|classifier-free", "sampling|sampler", "gan|gans|generative adversarial"]
+    },
+    {
+      "id": "edge-ai-mesh",
+      "topic": "Edge AI Mesh Networks",
+      "seminal_works": [],
+      "relevance_terms": ["edge", "mesh", "ad hoc", "ad-hoc", "multi-hop", "wireless", "iot", "on-device", "decentralized", "peer-to-peer"],
+      "key_concepts": ["mesh network|mesh networking|mesh", "edge computing|edge ai|edge", "latency", "energy|power", "routing", "security|privacy"]
+    }
+  ]
+}

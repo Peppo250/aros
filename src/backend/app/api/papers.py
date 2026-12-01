@@ -1,3 +1,6 @@
+from uuid import UUID
+from fastapi import HTTPException
+from app.sources.registry import get_source
 from fastapi import APIRouter
 from fastapi import Depends
 
@@ -12,6 +15,15 @@ from app.schemas.paper_bulk import (
 )
 
 router = APIRouter()
+
+
+@router.post("/project/{project_id}")
+def collect_papers(project_id: UUID, payload: dict, db: Session = Depends(get_db)):
+    """Search arXiv + OpenAlex for the topic and store ranked, de-duplicated papers."""
+    topic = (payload or {}).get("topic")
+    if not topic:
+        raise HTTPException(status_code=400, detail="'topic' is required")
+    return get_source("papers")(db, project_id, topic)
 
 
 @router.post("/")

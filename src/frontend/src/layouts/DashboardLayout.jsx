@@ -1,132 +1,173 @@
-import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  Search, 
-  FolderKanban, 
-  Menu, 
-  X,
-  Compass,
-  Zap,
-  Activity
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { FlaskConical, LayoutDashboard, ListChecks, Menu, Monitor, Moon, Plus, Server, Sun, X } from 'lucide-react';
+import { api } from '../services/api';
+import { useApi } from '../lib/useApi';
+import { getThemePref, setThemePref } from '../lib/theme';
+import { cx } from '../lib/cx';
+
+const NAV = [
+  { name: 'Dashboard', path: '/', icon: LayoutDashboard, end: true },
+  { name: 'New research', path: '/research/new', icon: Plus },
+  { name: 'Runs', path: '/runs', icon: ListChecks },
+  { name: 'System', path: '/system', icon: Server },
+];
+
+function BackendStatus() {
+  const { data, error, loading } = useApi(() => api.getHealth(false), 'health', { pollMs: 60000 });
+  let tone = 'bg-slate-400';
+  let label = 'Checking backend…';
+  if (error) {
+    tone = 'bg-rose-500';
+    label = 'Backend unreachable';
+  } else if (!loading && data) {
+    tone = data.status === 'ok' ? 'bg-emerald-500' : 'bg-amber-500';
+    label = data.status === 'ok' ? 'Backend online' : 'Backend degraded';
+  }
+  return (
+    <Link to="/system" className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-fg" aria-live="polite">
+      <span className={cx('h-2 w-2 rounded-full', tone)} aria-hidden="true" />
+      {label}
+    </Link>
+  );
+}
+
+const THEMES = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'dark', label: 'Dark', icon: Moon },
+];
+
+function ThemeToggle() {
+  const [pref, setPref] = useState(getThemePref);
+  useEffect(() => {
+    if (pref !== 'system' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setThemePref('system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [pref]);
+  return (
+    <div role="radiogroup" aria-label="Color theme" className="inline-flex rounded-lg border border-border bg-surface p-0.5">
+      {THEMES.map(({ value, label, icon: Icon }) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={pref === value}
+          title={`${label} theme`}
+          onClick={() => {
+            setPref(value);
+            setThemePref(value);
+          }}
+          className={cx(
+            'rounded-md p-1.5 text-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-primary',
+            pref === value && 'bg-surface-2 text-fg',
+          )}
+        >
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="sr-only">{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function NavLinks({ onNavigate }) {
+  return (
+    <ul className="space-y-1">
+      {NAV.map(({ name, path, icon: Icon, end }) => (
+        <li key={path}>
+          <NavLink
+            to={path}
+            end={end}
+            onClick={onNavigate}
+            className={({ isActive }) =>
+              cx(
+                'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                isActive ? 'bg-primary-soft text-primary' : 'text-muted hover:bg-surface-2 hover:text-fg',
+              )
+            }
+          >
+            <Icon className="h-4 w-4" aria-hidden="true" />
+            {name}
+          </NavLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Brand() {
+  return (
+    <Link to="/" className="flex items-center gap-2.5">
+      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-white">
+        <FlaskConical className="h-4 w-4" aria-hidden="true" />
+      </span>
+      <span>
+        <span className="block text-sm font-semibold leading-tight text-fg">AROS</span>
+        <span className="block text-[11px] leading-tight text-subtle">Research dossiers</span>
+      </span>
+    </Link>
+  );
+}
 
 export default function DashboardLayout({ children }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
-
-  const menuItems = [
-    { name: 'Dashboard', path: '/', icon: LayoutDashboard },
-    { name: 'Start Research', path: '/research/new', icon: Search },
-    { name: 'Projects & Runs', path: '/projects', icon: FolderKanban },
-  ];
-
-  const isActive = (path) => {
-    if (path === '/') {
-      return location.pathname === '/';
-    }
-    return location.pathname.startsWith(path);
-  };
+  const [lastPath, setLastPath] = useState(location.pathname);
+  if (lastPath !== location.pathname) {
+    // Close the mobile menu after navigation.
+    setLastPath(location.pathname);
+    setMenuOpen(false);
+  }
 
   return (
-    <div className="min-h-screen bg-bg-main text-slate-100 flex flex-col md:flex-row font-sans">
-      {/* Mobile Top Navigation */}
-      <header className="md:hidden flex items-center justify-between p-4 bg-bg-card border-b border-border z-30">
-        <div className="flex items-center space-x-2">
-          <Zap className="h-6 w-6 text-primary" />
-          <span className="text-xl font-bold tracking-wider bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
-            AROS
-          </span>
-        </div>
-        <button 
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="text-slate-300 hover:text-white focus:outline-none"
+    <div className="flex min-h-screen flex-col bg-bg text-fg md:flex-row">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-surface focus:px-3 focus:py-2">
+        Skip to content
+      </a>
+
+      {/* Mobile top bar */}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-surface px-4 py-3 md:hidden">
+        <Brand />
+        <button
+          type="button"
+          onClick={() => setMenuOpen((o) => !o)}
+          aria-expanded={menuOpen}
+          aria-controls="mobile-nav"
+          className="rounded-lg p-2 text-muted hover:bg-surface-2"
         >
-          {sidebarOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+          {menuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
+          <span className="sr-only">{menuOpen ? 'Close menu' : 'Open menu'}</span>
         </button>
       </header>
-
-      {/* Sidebar Navigation */}
-      <aside className={`
-        fixed inset-y-0 left-0 z-40 w-64 bg-bg-card border-r border-border transform transition-transform duration-300 ease-in-out md:translate-x-0 md:static md:flex md:flex-col
-        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-      `}>
-        {/* Sidebar Header */}
-        <div className="hidden md:flex items-center space-x-3 p-6 border-b border-border">
-          <Zap className="h-7 w-7 text-primary animate-pulse" />
-          <div>
-            <h1 className="text-xl font-bold tracking-wider bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
-              AROS INTEL
-            </h1>
-            <p className="text-xs text-muted">Autonomous Research</p>
+      {menuOpen && (
+        <nav id="mobile-nav" aria-label="Main" className="border-b border-border bg-surface px-4 py-3 md:hidden">
+          <NavLinks onNavigate={() => setMenuOpen(false)} />
+          <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
+            <BackendStatus />
+            <ThemeToggle />
           </div>
-        </div>
-
-        {/* Navigation Items */}
-        <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto">
-          {menuItems.map((item) => {
-            const Icon = item.icon;
-            const active = isActive(item.path);
-            return (
-              <Link
-                key={item.name}
-                to={item.path}
-                onClick={() => setSidebarOpen(false)}
-                className={`
-                  flex items-center space-x-3 px-4 py-3 rounded-lg text-sm font-medium transition-all duration-200
-                  ${active 
-                    ? 'bg-primary text-white shadow-lg shadow-primary/20 font-semibold' 
-                    : 'text-slate-400 hover:bg-bg-hover hover:text-slate-100'}
-                `}
-              >
-                <Icon className={`h-5 w-5 ${active ? 'text-white' : 'text-slate-400'}`} />
-                <span>{item.name}</span>
-              </Link>
-            );
-          })}
         </nav>
+      )}
 
-        {/* Sidebar Footer info */}
-        <div className="p-4 border-t border-border bg-bg-main/30">
-          <div className="flex items-center space-x-2 px-2 py-1 bg-primary/10 rounded-md border border-primary/20">
-            <Activity className="h-4 w-4 text-primary animate-pulse" />
-            <span className="text-[11px] text-primary font-medium tracking-wide uppercase">
-              Orchestrator v1.0
-            </span>
-          </div>
+      {/* Desktop sidebar */}
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-border bg-surface md:flex">
+        <div className="border-b border-border px-5 py-4">
+          <Brand />
+        </div>
+        <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 py-4">
+          <NavLinks />
+        </nav>
+        <div className="space-y-2 border-t border-border p-3">
+          <BackendStatus />
+          <ThemeToggle />
         </div>
       </aside>
 
-      {/* Backdrop overlay for mobile sidebar */}
-      {sidebarOpen && (
-        <div 
-          onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 bg-black/60 z-30 md:hidden backdrop-blur-sm"
-        />
-      )}
-
-      {/* Main Content Area */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
-        {/* Header/Top Bar */}
-        <header className="hidden md:flex items-center justify-between px-8 py-5 border-b border-border bg-bg-card/50 backdrop-blur-md">
-          <div className="flex items-center space-x-2">
-            <Compass className="h-5 w-5 text-accent" />
-            <span className="text-sm font-medium text-slate-400">
-              System Gateway Online
-            </span>
-          </div>
-          <div className="flex items-center space-x-4">
-            <div className="flex items-center space-x-2 px-3 py-1.5 rounded-full bg-slate-800/80 border border-slate-700 text-xs">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping"></span>
-              <span className="text-slate-300 font-mono">n8n Connected</span>
-            </div>
-          </div>
-        </header>
-
-        {/* Page Content */}
-        <div className="flex-1 p-6 md:p-8 overflow-y-auto">
-          {children}
-        </div>
+      <main id="main" className="min-w-0 flex-1">
+        <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</div>
       </main>
     </div>
   );

@@ -7,10 +7,9 @@ from app.models.research_gap_v2 import ResearchGapReportV2
 from app.models.novelty_report import NoveltyReport
 from app.models.patent import Patent
 from app.services.patent_opportunity_storage import save_patent_opportunity
-from app.services.ollama_client import run_ollama_chat
+from app.services.analysis_common import fit_context, run_structured_stage
 from app.services.json_parser import extract_json_from_text
 
-MAX_CONTEXT_CHARS = 12000
 
 def extract_json(text: str) -> dict:
     text_fields = [
@@ -119,12 +118,7 @@ def generate_patent_opportunity(
         context_parts.append(pat_text)
 
     # Join and check limit
-    full_context = ""
-    for part in context_parts:
-        if len(full_context) + len(part) + 50 > MAX_CONTEXT_CHARS:
-            full_context += "\n...[Context truncated to stay within character limits]...\n"
-            break
-        full_context += part + "\n"
+    full_context = fit_context(context_parts)
 
     # Supporting Evidence
     supporting_evidence = {
@@ -229,12 +223,17 @@ You MUST return a JSON object with the following fields:
         {"role": "user", "content": user_prompt}
     ]
 
-    start_time = time.time()
-    raw_response, model_used = run_ollama_chat(messages)
-    generation_time_ms = int((time.time() - start_time) * 1000)
-
-    # Parse
-    sections = extract_json(raw_response)
+    gen = run_structured_stage(
+        db, project_id, messages,
+        stage='patent_opportunity',
+        text_fields=['white_space_analysis', 'closest_prior_art', 'independent_claim_draft', 'dependent_claims_draft', 'novel_technical_contributions', 'commercial_value_analysis', 'filing_strategy', 'recommended_jurisdictions', 'recommended_next_steps'],
+        number_fields=['opportunity_score', 'patentability_score', 'prior_art_risk_score', 'commercial_value_score'],
+        confidence_field='confidence_score',
+        short_fields=set(['recommended_jurisdictions']),
+        min_grounding=1,
+    )
+    raw_response, model_used, generation_time_ms = gen.raw, gen.model, gen.latency_ms
+    sections = gen.sections
 
     # Save
     report = save_patent_opportunity(
@@ -248,4 +247,5 @@ You MUST return a JSON object with the following fields:
         full_report=raw_response
     )
 
+    report.aros_quality = gen.quality
     return report

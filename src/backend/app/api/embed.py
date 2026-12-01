@@ -82,6 +82,7 @@ def embed_project(
                 f"Failed chunk {chunk.id}: {e}"
             )
 
+    db.commit()  # persist embedded flags (previously never committed -> re-embedded every call)
     elapsed = round(
         time.time() - start,
         2

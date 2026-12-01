@@ -7,10 +7,9 @@ from app.models.research_gap_v2 import ResearchGapReportV2
 from app.models.novelty_report import NoveltyReport
 from app.models.patent_opportunity import PatentOpportunity
 from app.services.report_v1_storage import save_report_v1
-from app.services.ollama_client import run_ollama_chat
+from app.services.analysis_common import fit_context, run_structured_stage
 from app.services.json_parser import extract_json_from_text
 
-MAX_CONTEXT_CHARS = 12000
 
 def extract_json(text: str) -> dict:
     text_fields = [
@@ -115,12 +114,7 @@ def generate_report_v1(
     context_parts.append(patent_text)
 
     # Join and check limit
-    full_context = ""
-    for part in context_parts:
-        if len(full_context) + len(part) + 50 > MAX_CONTEXT_CHARS:
-            full_context += "\n...[Context truncated to stay within character limits]...\n"
-            break
-        full_context += part + "\n"
+    full_context = fit_context(context_parts)
 
     # Supporting Evidence
     supporting_evidence = {
@@ -188,12 +182,17 @@ You MUST return a JSON object with the following fields:
         {"role": "user", "content": user_prompt}
     ]
 
-    start_time = time.time()
-    raw_response, model_used = run_ollama_chat(messages)
-    generation_time_ms = int((time.time() - start_time) * 1000)
-
-    # Parse
-    sections = extract_json(raw_response)
+    gen = run_structured_stage(
+        db, project_id, messages,
+        stage='report',
+        text_fields=['executive_summary', 'research_landscape', 'research_gaps', 'novelty_assessment', 'patent_opportunities', 'ieee_publication_plan', 'patent_filing_plan', 'commercialization_strategy', 'research_roadmap', 'next_actions'],
+        number_fields=[],
+        confidence_field='confidence_score',
+        short_fields=set([]),
+        min_grounding=2,
+    )
+    raw_response, model_used, generation_time_ms = gen.raw, gen.model, gen.latency_ms
+    sections = gen.sections
 
     # Save
     report = save_report_v1(
@@ -207,4 +206,5 @@ You MUST return a JSON object with the following fields:
         full_report=raw_response
     )
 
+    report.aros_quality = gen.quality
     return report
